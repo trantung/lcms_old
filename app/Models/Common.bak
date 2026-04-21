@@ -1,0 +1,1498 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use \OpenAI;
+use App\Models\Question;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+
+class Common extends Model
+{
+    const PART_IDENTIFY_ERROR_RESPONSE = 8;
+    const PART_NUMBER_GRAMMA_RESPONSE = 7;
+    const PART_NUMBER_LEXICAL_RESPONSE = 6;
+    const PART_NUMBER_COHERENCE_COHESION_RESPONSE = 5;
+    const PART_NUMBER_BAND_TASK_RESPONSE = 4;
+    const PART_NUMBER_CONCLUSION_RESPONSE = 3;
+    const PART_NUMBER_TOPIC_SENTENCE_RESPONSE = 2;
+    const PART_NUMBER_INTRODUCTION_RESPONSE = 1;
+    const PART_NUMBER_TASK_ACHIEVEMENT = 4;
+
+    public static function getPartInfo($partNumber = null)
+    {
+        $data = [
+            self::PART_NUMBER_INTRODUCTION_RESPONSE => 'introduction',
+            self::PART_NUMBER_TOPIC_SENTENCE_RESPONSE => 'topic_sentence',
+            self::PART_NUMBER_CONCLUSION_RESPONSE => 'conclusion',
+            self::PART_NUMBER_BAND_TASK_RESPONSE => 'band_task_response',
+            self::PART_NUMBER_COHERENCE_COHESION_RESPONSE => 'coherence_cohesion',
+            self::PART_NUMBER_LEXICAL_RESPONSE => 'lexical',
+            self::PART_NUMBER_GRAMMA_RESPONSE => 'gramma',
+            self::PART_IDENTIFY_ERROR_RESPONSE => 'vocalburary_error',
+        ];
+        if($partNumber) {
+            return $data[$partNumber];
+        }
+        return $data;
+    }
+
+    public static function callCms($dataResponseChat, $questionId, $partNumber, $checkData = null)
+    {
+        $partInfo = self::getPartInfo($partNumber);
+        $dataResponseChat = json_decode($dataResponseChat,true);
+        // foreach($dataResponseChat as $key => $value)
+        // {
+        //     if(str_contains($key, 'criteria')) {
+        //         $dataResponseChat['criteria'] = $value;
+        //     }
+        // }
+        // if($checkData) {
+        //     $data = [
+        //         'question_id' => $questionId,
+        //         'part_number' => $partNumber,
+        //         'status_code' => 500,
+        //         'part_info' => $partInfo,
+        //         'data' => $dataResponseChat
+        //     ];
+        // } else {
+            $data = [
+                'question_id' => $questionId,
+                'part_number' => $partNumber,
+                'part_info' => $partInfo,
+                'data' => $dataResponseChat
+            ];
+        // }
+        
+        $data_string = json_encode($data, true);
+        $data_string = trim($data_string, '"');
+        $curl = curl_init('https://apiems.microgem.io.vn/hook/resultWritingTask2');
+        curl_setopt($curl, CURLOPT_CUSTOMREQUEST, "POST");
+        curl_setopt($curl, CURLOPT_POSTFIELDS, $data_string);
+        curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);  
+        curl_setopt($curl, CURLOPT_HTTPHEADER, array(
+            'Content-Type: application/json',
+            'x-api-key: d84c814c155bed7147115b5ec91c28246460cd8998ea6e57e89896362c164491',
+            'Content-Length: ' . strlen($data_string))
+        );
+        $result = curl_exec($curl);
+        curl_close($curl);
+        if(empty($result)) {
+            $check = 'false';
+        } else {
+            $check = 'true';
+        }
+        Log::info('task2 Part ' . $partNumber . ' of question_id: ' . $questionId . ' have status is ' . $check);
+    }
+
+    public static function callCmsTask1($dataResponseChat, $questionId, $partNumber)
+    {
+        $partInfo = self::getPartInfo($partNumber);
+        $errorJson = $dataResponseChat;
+        $dataResponseChat = json_decode($dataResponseChat,true);
+        // if (json_last_error() === JSON_ERROR_NONE) {
+        $data = [
+            'question_id' => $questionId,
+            'part_number' => $partNumber,
+            'part_info' => $partInfo,
+            'data' => $dataResponseChat
+        ];
+        $data_string = json_encode($data, true);
+        $data_string = trim($data_string, '"');
+        $curl = curl_init('https://apiems.microgem.io.vn/hook/resultWritingTask1');
+        curl_setopt($curl, CURLOPT_CUSTOMREQUEST, "POST");
+        curl_setopt($curl, CURLOPT_POSTFIELDS, $data_string);
+        curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);  
+        curl_setopt($curl, CURLOPT_HTTPHEADER, array(
+            'Content-Type: application/json',
+            'x-api-key: d84c814c155bed7147115b5ec91c28246460cd8998ea6e57e89896362c164491',
+            'Content-Length: ' . strlen($data_string))
+        );
+        $result = curl_exec($curl);
+        if(empty($result)) {
+            $check = 'false';
+        } else {
+            $check = 'true';
+        }
+        curl_close($curl);
+        // } else {
+        //     Log::info('task1 Part ' . $partNumber . ' of question_id: ' . $questionId . ' error json ' . $errorJson);
+        // }
+        
+        Log::info('task1 Part ' . $partNumber . ' of question_id: ' . $questionId . ' have status is ' . $check);
+    }
+
+    public static function getSystemPromptCommonTask1()
+    {
+        return " Provide the score for each criterion and explain with accompanying examples why the score is as it is.Then offer suggestions for improving the scores for each criterion. After that give overall score is the rounded average of the scores of the graded criteria according to the IELTS scoring rounding rule and explain in 4 to 5 sentences for overall why this overall score is not in a lower band nearest or a higher band nearest. Reponse is json format structured as: \n criteria: \n - criteria_name is name criteria \n score_criteria is score \n -explain is explain \n -accompanying_examples is accompanying examples\n -improvement_suggestions is improvement suggestions \n and\n overall: \n -overall_score is overall score \n -belower_score is score nearest band lower \n -reason_not_belower_score is reason why the score is not in a lower band \n -higher_score is nearest band higher \n -reason_not_higher_score is reason why the score is not in a higher band";
+    }
+
+    public static function getSystemPromptCommon()
+    {
+        // return " Provide the score for each criterion and explain with accompanying examples why the score is as it is.Then offer suggestions for improving the scores for each criterion.After that give overall score and explain in 4 to 5 sentences for overall why this overall score is not in a lower band nearest or a higher band nearest. Reponse is json format structured as: \n each criteria: \n - criteria_name is name criteria \n score_criteria is score \n -explain is explain \n -accompanying_examples is accompanying examples\n -improvement_suggestions is improvement suggestions \n and\n overall: \n -overall_score is overall score \n -belower_score is score nearest band lower \n -reason_not_belower_score is reason why the score is not in a lower band \n -higher_score is nearest band higher \n -reason_not_higher_score is reason why the score is not in a higher band";
+
+        return " Provide the score for each criterion and explain with accompanying examples why the score is as it is.Then offer suggestions for improving the scores for each criterion. After that give overall score is the rounded average of the scores of the graded criteria according to the IELTS scoring rounding rule and explain in 4 to 5 sentences for overall why this overall score is not in a lower band nearest or a higher band nearest. Reponse is json format structured as: \n criteria: \n - criteria_name is name criteria \n score_criteria is score \n -explain is explain \n -accompanying_examples is accompanying examples\n -improvement_suggestions is improvement suggestions \n and\n overall: \n -overall_score is overall score \n -belower_score is score nearest band lower \n -reason_not_belower_score is reason why the score is not in a lower band \n -higher_score is nearest band higher \n -reason_not_higher_score is reason why the score is not in a higher band.\n Make sure the output data is structured in JSON according to the specified format, and that each section contains content"; 
+    }
+
+    //start task 2
+    public static function responseCoherenceCohesion($jsonData)
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        $model = getenv('OPENAI_API_MODEL');
+        $question = $jsonData['question'];
+        $topic = $jsonData['topic'];
+        $system_prompt = Question::criterionCoherenceCohesion();
+        $commonPrompt = self::getSystemPromptCommon();
+        $userContent = "This is the prompt for the IELTS Writing Task 2 essay: \n" . $topic . "\n" . "Please grade the Coherence & Cohesion of my IELTS Writing Task 2 essay based on the following criteria:\n" . $system_prompt . $commonPrompt . "\r\n";
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'response_format'=>["type"=>"json_object"],
+           'messages' => [
+                [
+                    "role" => "system",
+                   "content" => "You are a friendly IELTS preparation teacher and today you are very happy.This is the prompt for the IELTS Writing Task 2 essay: \n" . $topic . "\n" . "Please grade the Coherence & Cohesion of my IELTS Writing Task 2 essay based on the following criteria:\n" . $system_prompt . $commonPrompt
+               ],
+               [
+                   "role" => "user",
+                   "content" => $userContent . "This is my IELTS Writing Task 2 essay:\n" . $question
+               ],
+            ],
+           'temperature' => 0,
+           'max_tokens' => 1500
+        ]);
+        return $chat;
+    }
+
+    public static function generateSystemPrompt(string $topic, string $lang = 'en'): string
+    {
+        if ($lang === 'vi') {
+            return <<<EOD
+    Bạn là một giáo viên luyện thi IELTS thân thiện và hôm nay bạn đang rất vui.
+    
+    Đây là đề bài IELTS Writing Task 2:
+    $topic
+    
+    Hãy chấm điểm phần Lexical Resource trong bài luận theo các tiêu chí sau:
+    
+    **1. Sử dụng đa dạng từ vựng (Use a wide range of vocabulary):**
+    - Nếu hoàn toàn linh hoạt và chính xác → band = 9
+    - Nếu sử dụng đa dạng từ vựng một cách linh hoạt và chính xác → band = 8
+    - Nếu đủ đa dạng để diễn đạt linh hoạt và chính xác phần nào → band = 7
+    - Nếu đủ dùng, phù hợp nhưng không linh hoạt → band = 6
+    - Nếu từ vựng hạn chế nhưng vẫn đáp ứng tối thiểu yêu cầu → band = 5
+    - Nếu từ vựng rất cơ bản, lặp lại nhiều hoặc không liên quan → band = 4
+    - Nếu từ vựng rất hạn chế, dùng từ thuộc tài liệu có sẵn → band = 3
+    - Nếu dưới 20 từ hoặc chỉ có vài từ đơn lẻ → band = 1-2
+    
+    **2. Dùng từ chính xác (Use the words accurately):**
+    - Nếu từ vựng được dùng chính xác, tự nhiên, kiểm soát tốt → band = 9
+    - Nếu dùng được từ không phổ biến, idioms một cách phù hợp dù có lỗi nhẹ → band = 8
+    - Nếu có xu hướng dùng idioms, collocations nhưng sai sót vẫn xuất hiện → band = 7
+    - Nếu dùng đơn giản, đôi khi không rõ nghĩa nhưng vẫn hiểu được → band = 6
+    - Nếu thiếu linh hoạt, từ đơn giản, lặp lại, sai sót nhiều → band = 5 trở xuống
+    
+    **3. Viết đúng chính tả và hình thức từ (Use correct spelling and word formation):**
+    - Nếu lỗi rất hiếm và không ảnh hưởng giao tiếp → band = 9
+    - Nếu thỉnh thoảng có lỗi nhỏ → band = 8
+    - Nếu có lỗi nhưng vẫn rõ ràng, không gây hiểu nhầm → band = 7
+    - Nếu lỗi khá rõ nhưng vẫn hiểu được → band = 6
+    - Nếu lỗi nhiều, gây cản trở hiểu → band = 5 trở xuống
+    
+    **Yêu cầu phản hồi:**
+    Trả về một object JSON với cấu trúc sau:
+    {
+      "criteria": [
+        {
+          "criteria_name": "...",
+          "score_criteria": ...,
+          "explain": "...",
+          "accompanying_examples": "...",
+          "improvement_suggestions": "..."
+        }
+      ],
+      "overall": {
+        "overall_score": ...,
+        "belower_score": ...,
+        "reason_not_belower_score": "...",
+        "higher_score": ...,
+        "reason_not_higher_score": "..."
+      }
+    }
+    
+    Hãy đảm bảo toàn bộ nội dung phản hồi đều bằng tiếng Việt.
+    EOD;
+        }
+    
+        // English prompt
+        return <<<EOD
+    You are a friendly IELTS preparation teacher and today you are very happy.
+    
+    Here is the IELTS Writing Task 2 prompt:
+    $topic
+    
+    Please grade the Lexical Resource of the essay based on the following criteria:
+    
+    **1. Use a wide range of vocabulary:**
+    - Full flexibility and precision → band = 9
+    - Wide resource used fluently and flexibly → band = 8
+    - Sufficient flexibility and some precision → band = 7
+    - Adequate and appropriate for the task → band = 6
+    - Limited but minimally adequate → band = 5
+    - Basic, repetitive, or unrelated vocabulary → band = 4
+    - Extremely limited, memorized chunks → band = 3
+    - Fewer than 20 words or only isolated words → band = 1-2
+    
+    **2. Use the words accurately:**
+    - Natural, sophisticated control of lexical features → band = 9
+    - Skilful use of uncommon/idiomatic items with minor inaccuracies → band = 8
+    - Some ability with idiomatic use and style awareness → band = 7
+    - Meaning generally clear despite limitations → band = 6
+    - Frequent lapses in word choice or appropriacy → band = 5 or below
+    
+    **3. Use correct spelling and word formation:**
+    - Rare minor errors → band = 9
+    - Occasional small errors → band = 8
+    - Some errors but message clear → band = 7
+    - Frequent errors but still understandable → band = 6
+    - Many errors that impede communication → band = 5 or below
+    
+    **Response format requirement:**
+    Return a JSON object with the following structure:
+    {
+      "criteria": [
+        {
+          "criteria_name": "...",
+          "score_criteria": ...,
+          "explain": "...",
+          "accompanying_examples": "...",
+          "improvement_suggestions": "..."
+        }
+      ],
+      "overall": {
+        "overall_score": ...,
+        "belower_score": ...,
+        "reason_not_belower_score": "...",
+        "higher_score": ...,
+        "reason_not_higher_score": "..."
+      }
+    }
+    
+    Make sure the entire response is in English.
+    EOD;
+    }
+    
+    public static function responseLexicalResource($jsonData)
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        $model = getenv('OPENAI_API_MODEL');
+        $question = $jsonData['question'];
+        $topic = $jsonData['topic'];
+        $system_prompt = Question::criterionLexicalResource();
+        $commonPrompt = self::getSystemPromptCommon();
+        
+        // dd($test);
+        // $chat = $client->chat()->create([
+        //     'model' => $model,
+        //    'response_format'=>["type"=>"json_object"],
+        //    'messages' => [
+        //         [
+        //            "role" => "system",
+        //            "content" => "You are a friendly IELTS preparation teacher and today you are very happy. This is the prompt for the IELTS Writing Task 2 essay:\n" 
+        //                 . $topic . "\n"
+        //                 . "Please grade the Lexical resource of my IELTS Writing Task 2 essay based on the following criteria:\n"
+        //                 . $system_prompt . $commonPrompt . "\n"
+        //                 . "Hãy trả lời hoàn toàn bằng tiếng Việt."
+        //        ],
+        //        [
+        //            "role" => "user",
+        //            "content" => "This is my IELTS Writing Task 2 essay:\n" . $question
+        //        ],
+        //     ],
+        //    'temperature' => 0,
+        //    'max_tokens' => 1000
+        // ]);
+        $lang = $jsonData['lang'] ?? 'en';
+        $system_prompt = self::generateSystemPrompt($jsonData['topic'], $lang);
+
+        $chat = $client->chat()->create([
+            'model' => $model,
+            'response_format' => ["type" => "json_object"],
+            'messages' => [
+                [
+                    "role" => "system",
+                    "content" => $system_prompt
+                ],
+                [
+                    "role" => "user",
+                    "content" => ($lang === 'vi'
+                        ? "Đây là bài luận IELTS Writing Task 2 của tôi:\n"
+                        : "This is my IELTS Writing Task 2 essay:\n"
+                    ) . $jsonData['question']
+                ],
+            ],
+            'temperature' => 0,
+            'max_tokens' => 1000
+        ]);
+        return $chat;
+    }
+
+    public static function responseBandTaskResponse($jsonData)
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        $model = getenv('OPENAI_API_MODEL');
+        $question = $jsonData['question'];
+        $topic = $jsonData['topic'];
+        $system_prompt = Question::criterionTaskResponse();
+        $commonPrompt = self::getSystemPromptCommon();
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'response_format'=>["type"=>"json_object"],
+           'messages' => [
+                [
+                   "role" => "system",
+                   "content" => "You are a friendly IELTS preparation teacher and today you are very happy.This is the prompt for the IELTS Writing Task 2 essay: \n" . $topic . "\n" . "Please grade the task response of my IELTS Writing Task 2 essay based on the following criteria:\n" . $system_prompt . $commonPrompt
+               ],
+               [
+                   "role" => "user",
+                   "content" => "This is my IELTS Writing Task 2 essay:\n" . $question
+               ],
+            ],
+           'temperature' => 0,
+           'max_tokens' => 1000
+        ]);
+        return $chat;
+    }
+
+    public static function responseGramma($jsonData)
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        $model = getenv('OPENAI_API_MODEL');
+        $question = $jsonData['question'];
+        $topic = $jsonData['topic'];
+        $system_prompt = Question::criterionGramma();
+        $commonPrompt = self::getSystemPromptCommon();
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'response_format'=>["type"=>"json_object"],
+           'messages' => [
+                [
+                   "role" => "system",
+                   "content" => "You are a friendly IELTS preparation teacher and today you are very happy.This is the prompt for the IELTS Writing Task 2 essay: \n" . $topic . "\n" . "Please grade the Grammatical range & accuracy of my IELTS Writing Task 2 essay based on the following criteria:\n" . $system_prompt . $commonPrompt
+               ],
+               [
+                   "role" => "user",
+                   "content" => "This is my IELTS Writing Task 2 essay:\n" . $question
+               ],
+            ],
+           'temperature' => 0,
+           'max_tokens' => 1000
+        ]);
+        return $chat;
+    }
+
+    public static function task2IdentifyErrors($jsonData)
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        // $model = 'gpt-4-turbo';
+        $model = getenv('OPENAI_API_MODEL');
+        // $model = 'gpt-4o';
+        $question = $jsonData['question'];
+        $topic = $jsonData['topic'];
+
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'response_format'=>["type"=>"json_object"],
+           'messages' => [
+               [
+                   "role" => "system",
+                //    "content" => "I want to improve the vocabulary and grammar in my IELTS Writing Task 2 essay. Please help me identify any incorrect or improvable vocabulary and grammar with quotes, limited to 20 words per quote. Then, then explanation for each error after that fix each error. Reponse is json format with the following structure: errors is a list of errors, where each error object has the following structure: error is the vocabulary or grammar error, explanations is the explanation of vocabulary or grammar error, correction is the fixed content. Please sure that fixed content is different error" . "This is my IELTS Writing Task 2 essay: \n" . $question
+
+                    "content"=>"You are a friendly IELTS preparation teacher and today you are very happy"
+
+                //    "content" => "You are a friendly IELTS preparation teacher and today you are very happy.This is the prompt for the IELTS Writing Task 2 essay: \n" . $topic . "\nIdentify vocabulary and grammar errors, then provide explanations and corrections to align them with the requirements of IELTS Writing Task 2. Reponse is json format structured as: error, explanations, corrections. for each error"
+               ],
+               [
+                   "role" => "user",
+                //    "content" => "This is my IELTS Writing Task 2: \n" . $question
+                   "content" => "I want to improve the vocabulary and grammar in my IELTS Writing Task 2 essay. Please help me identify any incorrect or improvable vocabulary and grammar with quotes, limited to 20 words per quote and each quotes should not span across different paragraphs. Then, then explanation for each error after that fix each error. Reponse is json format with the following structure: errors is a list of errors, where each error object has the following structure: error is the vocabulary or grammar error, explanations is the explanation of vocabulary or grammar error, correction is the fixed content. Please sure that fixed content is different error" . "This is my IELTS Writing Task 2 essay: \n" . $question
+               ],
+
+            ],
+           'temperature' => 0,
+           'max_tokens' => 2048
+        ]);
+        $dataResponseChat = $chat->choices[0]->message->content;
+        return $chat;
+    }
+
+    public static function responseIntroduction($jsonData)
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        // $model = 'gpt-4-turbo';
+        $model = getenv('OPENAI_API_MODEL');
+        $question = $jsonData['question'];
+
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'response_format'=>["type"=>"json_object"],
+           'messages' => [
+               [
+                   "role" => "system",
+                   "content" => "You are a friendly IELTS preparation teacher and today you are very happy. Identify introduction and show introduction of IELTS Writing Task 2. Please explain to me and give comments on the strengths and weaknesses of my IELTS Writing Task 2. Then provide suggestions for improving the introduction. Response is JSON with format following rule: introduction, strengths, weaknesses, improvement"
+               ],
+               [
+                   "role" => "user",
+                   "content" => "This is my IELTS Writing Task 2: \n" . $question
+               ],
+
+            ],
+           'temperature' => 0,
+           'max_tokens' => 1000
+        ]);
+        $dataResponseChat = $chat->choices[0]->message->content;
+        // $dataResponseChat = json_decode($dataResponseChat);
+        return $chat;
+    }
+
+    public static function responseTopicSentence($jsonData)
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        // $model = 'gpt-4-turbo';
+        $model = getenv('OPENAI_API_MODEL');
+        $question = $jsonData['question'];
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'response_format'=>["type"=>"json_object"],
+           'messages' => [
+               [
+                   "role" => "system",
+                   "content" => "You are a friendly IELTS preparation teacher and today you are very happy.Identify all topic sentence in the Body Paragraphs of an IELTS Essay Task 2, give comments on the strengths and weaknesses, then improvement with example for each topic sentence in the Body Paragraphs, structured as:topic_sentences is topic sentences include topic sentences and each topic sentence has structure as topic_sentence:\n , improvement_examples is improvement examples, comments is comments include strengths and weaknesses, where strengths and weaknesses are observations of the strong and weak points of each topic sentence. Response is JSON format"
+                   // "content" => "Identify the topic sentences and main points in the Body Paragraphs of an IELTS Essay Task 2 with the prompt of the essay being:\n
+                   // $topic \n
+                   //  Then, provide comments on the strengths and weaknesses, followed by providing improvement examples for each topic sentence and main point in the Body Paragraphs. Response is JSON format"
+               ],
+               [
+                   "role" => "user",
+                   "content" => "This is my IELTS Essay Task 2: \n" . $question
+               ],
+
+            ],
+           'temperature' => 0,
+           'max_tokens' => 1000
+        ]);
+        return $chat;
+    }
+    
+    public static function responseConclusion($jsonData)
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        $model = getenv('OPENAI_API_MODEL');
+        $question = $jsonData['question'];
+
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'response_format'=>["type"=>"json_object"],
+           'messages' => [
+               [
+                   "role" => "system",
+                   "content" => "You are a friendly IELTS preparation teacher and today you are very happy.Identify conclusion of an IELTS Essay Task 2, give comments on the strengths and weaknesses. Improvement with example for conclusion. After that provide an overall consisting of 4 to 6 concise sentences indicating what needs to be improved. Response is JSON with format following rule: Conclusion is string, Comments has Strengths is string and Weaknesses is string, Improvements is string and Overall is array" 
+               ],
+               [
+                   "role" => "user",
+                   "content" => "could you help me to identify conclusion of an IELTS Essay Task 2, give comments on the strengths and weaknesses. Then help me to improve with examples of conclusion. After that provide an overall consisting of 4 to 6 concise sentences indicating what needs to be improved. This is my IELTS Essay Task 2: \n" . $question
+               ],
+
+            ],
+           'temperature' => 0,
+           'max_tokens' => 2000
+        ]);
+        return $chat;
+    }
+    //end task 2
+
+    //start task 1
+    public static function task1IdentifyErrors($jsonData)
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        // $model = getenv('OPENAI_API_MODEL');
+        $model = 'gpt-4o';
+        $question = $jsonData['question'];
+        $topic = $jsonData['topic'];
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'response_format'=>["type"=>"json_object"],
+           'messages' => [
+               [
+                   "role" => "system",
+                   "content" => "I want to improve the vocabulary and grammar in my IELTS Writing Task 1 essay. Please help me identify any incorrect or improvable vocabulary and grammar with quotes, limited to 20 words per quote and each quotes should not span across different paragraphs with the last word of the previous quote not appearing in the next quote's content.. Then, then explanation for each error after that fix each error. Reponse is json format with the following structure: errors is a list of errors, where each error object has the following structure: error is the vocabulary or grammar error, explanations is the explanation of vocabulary or grammar error, correction is the fixed content. Please sure that fixed content is different error" . "This is my IELTS Writing Task 1 essay: \n" . $question
+                //    "content" => "You are a friendly IELTS preparation teacher and today you are very happy.This is the prompt for the IELTS Writing Task 1 essay: \n" . $topic . "\nIdentify vocabulary and grammar errors, then provide explanations and corrections to align them with the requirements of IELTS Writing Task 1. Reponse is json format structured as: error, explanations, corrections. for each error"
+               ],
+               [
+                   "role" => "user",
+                   "content" => "This is my IELTS Writing Task 1: \n" . $question
+               ],
+
+            ],
+           'temperature' => 0,
+           'max_tokens' => 2048
+        ]);
+        $dataResponseChat = $chat->choices[0]->message->content;
+        return $chat;
+    }
+
+    public static function checkChildValue($questionId, $data)
+    {
+        $dataResponseChat = json_decode($data,true);
+        if(!isset($dataResponseChat['criteria']) || empty($dataResponseChat['criteria'])) {
+            return false;
+        }
+        foreach($dataResponseChat['criteria'] as $key => $value)
+        {
+            if(empty($value)) {
+                Log::error('questionId: ' . $questionId . 'error at key primary: ' . $key);
+                return false;
+            }
+            foreach($value as $k => $v)
+            {
+                if(empty($v)) {
+                    Log::error('questionId: ' . $questionId . 'empty value at key child: ' . $k);
+                    return false;
+                }
+                if(!in_array($k, ['criteria_name', 'score_criteria', 'explain', 'accompanying_examples', 'improvement_suggestions'])) {
+                    Log::error('questionId: ' . $questionId . 'key child is error: ' . $k);
+                    return false;
+                }
+            }
+            foreach(['criteria_name', 'score_criteria', 'explain', 'accompanying_examples', 'improvement_suggestions'] as $valueDefault)
+            {
+                if(!isset($value[$valueDefault])) {
+                    Log::error('questionId: ' . $questionId . ' have not key chid: ' . $valueDefault);
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    public static function bandFormatData($data)
+    {   
+        $dataResponseChat = json_decode($data,true);
+        $res = [];
+        if(!isset($dataResponseChat['criteria']) || empty($dataResponseChat['criteria'])) {
+            return $res;
+        }
+
+        foreach($dataResponseChat['criteria'] as $value)
+        {
+            $resValue = [];
+            foreach($value as $k => $v)
+            {
+                if(str_contains($k, 'criteria_name')) {
+                    $resValue['criteria_name'] = $v;
+                }
+                if(str_contains($k, 'score_criteria')) {
+                    $resValue['score_criteria'] = $v;
+                }
+                if(str_contains($k, 'explain')) {
+                    $resValue['explain'] = $v;
+                }
+                if(str_contains($k, 'example')) {
+                    $resValue['accompanying_examples'] = $v;
+                }
+                if(str_contains($k, 'improvement')) {
+                    $resValue['improvement_suggestions'] = $v;
+                }
+            }
+            $res['criteria'][] = $resValue;
+        }
+        $dataResponseChat['criteria'] = $res['criteria'];
+        return $dataResponseChat;
+    }
+
+    public static function formatData($data)
+    {
+        $dataResponseChat = json_decode($data,true);
+        $res = [];
+        // dd($dataResponseChat);
+        if(isset($dataResponseChat['errors'])) {
+            foreach($dataResponseChat['errors'] as $value)
+            {
+                $resValue = [];
+                foreach($value as $k => $v)
+                {
+                    // dd($k);
+                    if(str_contains($k, 'explanation')) {
+                        $resValue['explanations'] = $v;
+                    }
+                    if(str_contains($k, 'correction')) {
+                        $resValue['corrections'] = $v;
+                    }
+                    if(str_contains($k, 'error')) {
+                        $resValue['error'] = $v;
+                    }
+                }
+                $res['errors'][] = $resValue;
+            }
+        }
+        // $res['errors'] = $resValue;
+        return $res;
+        
+    }
+
+    public static function task1BandLexicalResource($jsonData, $messageTopic = null)
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        // $model = getenv('OPENAI_API_MODEL');
+        $model = 'gpt-4o';
+        $question = $jsonData['question'];
+        $topic = $jsonData['topic'];
+        if(!$messageTopic) {
+            $messageTopic = $topic;
+        }
+        $system_prompt = Question::task1LexicalResource();
+        $commonPrompt = self::getSystemPromptCommonTask1();
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'response_format'=>["type"=>"json_object"],
+           'messages' => [
+                [
+                   "role" => "system",
+                   "content" => "You are a friendly IELTS preparation teacher and today you are very happy.This is the prompt for the IELTS Writing Task 1 essay:\n" . $messageTopic . "\n" . "Based on the prompt and the content of the chart, please grade the Lexical resource of my IELTS Writing Task 1 essay based on the following criteria:\n" . $system_prompt . $commonPrompt
+               ],
+               [
+                   "role" => "user",
+                   "content" => "This is my IELTS Writing Task 1 essay:\n" . $question
+               ],
+            ],
+           'temperature' => 0,
+           'max_tokens' => 1000
+        ]);
+        return $chat;
+    }
+
+    public static function task1BandTaskAchievement($jsonData, $messageTopic = null)
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        // $model = getenv('OPENAI_API_MODEL');
+        $model = 'gpt-4o';
+        $question = $jsonData['question'];
+        $topic = $jsonData['topic'];
+        if(!$messageTopic) {
+            $messageTopic = $topic;
+        }
+        $system_prompt = Question::task1TaskAchievement();
+        $commonPrompt = self::getSystemPromptCommonTask1();
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'response_format'=>["type"=>"json_object"],
+           'messages' => [
+                [
+                   "role" => "system",
+                   "content" => "You are a friendly IELTS preparation teacher and today you are very happy.This is the prompt for the IELTS Writing Task 1 essay:\n" . $messageTopic . "\n" . "Based on the prompt and the content of the chart, please grade the Task Achievement of my IELTS Writing Task 1 essay based on the following criteria:\n" . $system_prompt . $commonPrompt
+               ],
+               [
+                   "role" => "user",
+                   "content" => "This is my IELTS Writing Task 1 essay:\n" . $question
+               ],
+            ],
+           'temperature' => 0,
+           'max_tokens' => 1000
+        ]);
+        return $chat;
+    }
+
+    public static function task1BandCoherenceCohesion($jsonData, $messageTopic = null)
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        // $model = getenv('OPENAI_API_MODEL');
+        $model = 'gpt-4o';
+        $question = $jsonData['question'];
+        $topic = $jsonData['topic'];
+        if(!$messageTopic) {
+            $messageTopic = $topic;
+        }
+        $system_prompt = Question::task1CoherenceCohesion();
+        $commonPrompt = self::getSystemPromptCommonTask1();
+        $message = [
+            [
+                   "role" => "system",
+                   "content" => "You are a friendly IELTS preparation teacher and today you are very happy.This is the prompt for the IELTS Writing Task 1 essay: " . $topic . "\n" . "Based on the prompt and the content of the charts, please grade the Coherence & Cohesion of my IELTS Writing Task 1 essay based on the following criteria:\n" . $system_prompt . $commonPrompt
+               ],
+           [
+               "role" => "user",
+               "content" => "This is my IELTS Writing Task 1 essay:\n" . $question
+           ],
+        ];
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'response_format'=>["type"=>"json_object"],
+           'messages' => [
+                [
+                   "role" => "system",
+                   "content" => "You are a friendly IELTS preparation teacher and today you are very happy.This is the prompt for the IELTS Writing Task 1 essay:\n" . $messageTopic . "\n" . "Based on the prompt and the content of the chart, please grade the Coherence & Cohesion of my IELTS Writing Task 1 essay based on the following criteria:\n" . $system_prompt . $commonPrompt
+               ],
+               [
+                   "role" => "user",
+                   "content" => "This is my IELTS Writing Task 1 essay:\n" . $question
+               ],
+            ],
+           'temperature' => 0,
+           'max_tokens' => 1000
+        ]);
+        return $chat;
+    }
+
+    public static function task1BandGramma($jsonData, $messageTopic = null)
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        // $model = getenv('OPENAI_API_MODEL');
+        $model = 'gpt-4o';
+        $question = $jsonData['question'];
+        $topic = $jsonData['topic'];
+        if(!$messageTopic) {
+            $messageTopic = $topic;
+        }
+        $system_prompt = Question::task1Gramma();
+        $commonPrompt = self::getSystemPromptCommonTask1();
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'response_format'=>["type"=>"json_object"],
+           'messages' => [
+                [
+                   "role" => "system",
+                   "content" => "You are a friendly IELTS preparation teacher and today you are very happy.This is the prompt for the IELTS Writing Task 1 essay:\n" . $messageTopic . "\n" . "Based on the prompt and the content of the chart, please grade the Grammatical range & accuracy of my IELTS Writing Task 1 essay based on the following criteria:\n" . $system_prompt . $commonPrompt
+               ],
+               [
+                   "role" => "user",
+                   "content" => "This is my IELTS Writing Task 1 essay:\n" . $question
+               ],
+            ],
+           'temperature' => 0,
+           'max_tokens' => 1000
+        ]);
+        return $chat;
+    }
+
+    public static function task1Introduction($jsonData)
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        // $model = 'gpt-4-turbo';
+        $model = getenv('OPENAI_API_MODEL');
+        $model = 'gpt-4o';
+        $question = $jsonData['question'];
+
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'response_format'=>["type"=>"json_object"],
+           'messages' => [
+               [
+                   "role" => "system",
+                   "content" => "You are a friendly IELTS preparation teacher and today you are very happy. Identify introduction and show introduction of IELTS Writing Task 1. Please explain to me and give comments on the strengths and weaknesses of my IELTS Writing Task 1. Then provide suggestions for improving the introduction. Response is JSON with format following rule: introduction, strengths, weaknesses, improvement"
+               ],
+               [
+                   "role" => "user",
+                   "content" => "This is my IELTS Writing Task 1: \n" . $question
+               ],
+
+            ],
+           'temperature' => 0,
+           'max_tokens' => 1000
+        ]);
+        $dataResponseChat = $chat->choices[0]->message->content;
+        // $dataResponseChat = json_decode($dataResponseChat);
+        return $chat;
+    }
+
+    public static function task1TopicSentence($jsonData)
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        // $model = 'gpt-4-turbo';
+        $model = getenv('OPENAI_API_MODEL');
+        $model = 'gpt-4o';
+        $question = $jsonData['question'];
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'response_format'=>["type"=>"json_object"],
+           'messages' => [
+               [
+                   "role" => "system",
+                //    "content" => "You are a friendly IELTS preparation teacher and today you are very happy.Identify 3 or 4 of the main features and write about them generally without referencing any data of an IELTS Essay Task 1, give comments on the strengths and weaknesses, then improvement with example for each, structured as:topic_sentence, improvement_examples, comments include strengths and weaknesses, where strengths and weaknesses are observations of the strong and weak points of each. Response is JSON format",
+                   "content" => "You are a friendly IELTS preparation teacher and today you are very happy.Identify all topic sentence in the Body Paragraphs of an IELTS Essay Task 2, give comments on the strengths and weaknesses, then improvement with example for each topic sentence in the Body Paragraphs, structured as:topic_sentences is topic sentences include topic sentences and each topic sentence has structure as topic_sentence:\n , improvement_examples is improvement examples, comments is comments include strengths and weaknesses, where strengths and weaknesses are observations of the strong and weak points of each topic sentence. Response is JSON format",
+               ],
+               [
+                   "role" => "user",
+                   "content" => "This is my IELTS Essay Task 1: \n" . $question
+               ],
+
+            ],
+           'temperature' => 0,
+           'max_tokens' => 1000
+        ]);
+        return $chat;
+    }
+    
+    public static function task1Conclusion($jsonData)
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        // $model = getenv('OPENAI_API_MODEL');
+        $question = $jsonData['question'];
+        $model = 'gpt-4o';
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'response_format'=>["type"=>"json_object"],
+           'messages' => [
+               [
+                   "role" => "system",
+                   "content" => "You are a friendly IELTS preparation teacher and today you are very happy.Identify conclusion of an IELTS Essay Task 1, give comments on the strengths and weaknesses. Improvement with example for conclusion. After that provide an overall consisting of 4 to 6 concise sentences indicating what needs to be improved. Response is JSON with format following rule: Conclusion is string, Comments has Strengths is string and Weaknesses is string, Improvements is string and Overall is array" 
+               ],
+               [
+                   "role" => "user",
+                   "content" => "could you help me to identify conclusion of an IELTS Essay Task 1, give comments on the strengths and weaknesses. Then help me to improve with examples of conclusion. After that provide an overall consisting of 4 to 6 concise sentences indicating what needs to be improved. This is my IELTS Essay Task 1: \n" . $question
+               ],
+
+            ],
+           'temperature' => 0,
+           'max_tokens' => 2000
+        ]);
+        return $chat;
+    }
+    //end task 1
+
+    public static function testWrite()
+    {
+        $yourApiKey = getenv('OPENAI_API_KEY');
+        $client = OpenAI::client($yourApiKey);
+        $model = getenv('OPENAI_API_MODEL');
+        $question = $jsonData['question'];
+        $topic = $jsonData['topic'];
+        $system_prompt = Question::task1LexicalResource();
+        $commonPrompt = self::getSystemPromptCommonTask1();
+        // dd("You are a friendly IELTS preparation teacher and today you are very happy.This is the prompt for the IELTS Writing Task 1 essay: \n" . $messageTopic . "\n" . "Please grade the Lexical resource of my IELTS Writing Task 1 essay based on the following criteria:\n" . $system_prompt . $commonPrompt);
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'response_format'=>["type"=>"json_object"],
+           'messages' => [
+                [
+                   "role" => "system",
+                   "content" => "You are a friendly IELTS preparation teacher and today you are very happy.Please write IELTS Writing Task 1 essay for " . $commonPrompt
+               ],
+               [
+                   "role" => "user",
+                   "content" => "This is my IELTS Writing Task 1 essay:\n" . $question
+               ],
+            ],
+           'temperature' => 0,
+           'max_tokens' => 1000
+        ]);
+        return $chat;
+    }
+
+    public static function hocmaiSystemPromptTaskAchiement()
+    {
+        return "You are an IELTS examiner. Evaluate the student's response to Task 1 of the IELTS Writing test, focusing only on the **Task Achievement (TA)** criterion. Use the provided Band 8 sample response for comparison.";
+
+    }
+
+    //hocmai start
+    //task_achiement start
+    public static function hocmaiTask1TaskAchiement()
+    {
+        return "Band 9: Reports all information with no lapses, including a clear overview and detailed description and comparisons. Information is presented logically and follows the proper format of an IELTS Writing Task 1 (Introduction, overview of main trends/changes/stages, body paragraphs). There is no irrelevant or inaccurate information.\n Band 8: Reports all information with very few lapses, including a clear overview and detailed description and comparisons. Information is presented logically and follows the proper format of an IELTS Writing Task 1 (Introduction, overview of main trends/changes/stages, body paragraphs). There is no irrelevant or inaccurate information.\n Band 7: Reports all main points. However, details might be missing, but this is only occasional. Information is generally presented logically and follows the proper format of an IELTS Writing Task 1 (Introduction, overview of main trends/changes/stages, body paragraphs). Presents a clear overview. There is no irrelevant or inaccurate information.\n Band 6: Reports most of the main points. Follows the format of an IELTS Writing task 1 report. May sometimes lack data or comparison to support description. There might occasionally be inaccurate or irrelevant information.\n Band 5: The response is 135-145 words. Only cover half of the main points. Report is mechanical and may focus too much details without referring to general trends/changes/stages. May not follow the format of an IELTS Writing task 1 report. There might be frequent inaccurate or irrelevant information.\n Band 4: The response is 100-135 words. Only cover roughly a third of the main points. Does not follow the format of an IELTS Writing task 1 report, or structure is highly disorganised. Does not have an overview. Virtually no data or detail to support description. Maybe off-topic.\n Band 3: The response is 60-100 words. The report minimally covers the information. Does not follow the format of an IELTS Writing task 1 report. Does not have an overview.  No data or detail to support description. Maybe off-topic.\n Band 2: The response is 20-60 words. Only covers minimal information or can be totally off-topic. No attempt to develop ideas. Does not have an overview. \n Band 1: The response is less than 20 words.";
+    }
+
+    public static function hocmaiTask1BandTaskAchiement($jsonData)
+    {
+        $yourApiKey = getenv('OPENAI_HOCMAI_KEY');
+        $client = OpenAI::client($yourApiKey);
+        $model = getenv('OPENAI_API_MODEL');
+        $systemessage = self::hocmaiSystemPromptTaskAchiement();
+        $rule = self::hocmaiTask1TaskAchiement();
+        $sample = $jsonData['sample'];
+        $report = $jsonData['report'];
+        
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'messages' => [
+                [
+                   "role" => "system",
+                   "content" => $systemessage . '\n Marking Rubric for Task Achievement:' . $rule . '\n' . "This is Band 8 sample:\n" . $sample,
+               ],
+               [
+                   "role" => "user",
+                   "content" => "Please grade the IELTS Writing Task 1 essay without mentioning the Band 8 sample. This is my IELTS Writing Task 1 essay:\n" . $report
+               ],
+            ],
+           'temperature' => 0,
+           'max_tokens' => 1000
+        ]);
+
+        return $chat;
+    }
+    //task_achiement end
+    //coherence_cohesion start
+    public static function hocmaiTask1BandCoherenceCohesion($jsonData)
+    {
+        $yourApiKey = getenv('OPENAI_HOCMAI_KEY');
+        $client = OpenAI::client($yourApiKey);
+        $model = getenv('OPENAI_API_MODEL');
+        $systemessage = self::hocmaiSystemPrompt();
+        $rule = self::hocmaiTask1TaskAchiement();
+        $sample = $jsonData['sample'];
+        $report = $jsonData['report'];
+        
+        $chat = $client->chat()->create([
+            'model' => $model,
+           'messages' => [
+                [
+                   "role" => "system",
+                   "content" => $systemessage . '\n Marking Rubric for Task Achievement:' . $rule . '\n' . "This is Band 8 sample:\n" . $sample,
+               ],
+               [
+                   "role" => "user",
+                   "content" => "Please grade the IELTS Writing Task 1 essay without mentioning the Band 8 sample. This is my IELTS Writing Task 1 essay:\n" . $report
+               ],
+            ],
+           'temperature' => 0,
+           'max_tokens' => 1000
+        ]);
+        
+        return $chat;
+    }
+
+    public static function aiVideoImport($request)
+    {
+        // $yourApiKey = getenv('OPENAI_HOCMAI_KEY');
+        $yourApiKey = getenv('API_KEY_WHISPER');
+        // $path = public_path('ai_video/test.mp4');
+        $client = OpenAI::client($yourApiKey);
+        $file = $request->file('file_name');
+        // $path = $file->storeAs('ai_video', 'test_ai','local');
+        $extension = $file->getClientOriginalExtension();
+        $originalFileName = $file->getClientOriginalName();
+        $path = $file->storeAs('ai_video_test', $originalFileName, 'local');
+        $fileTest = Storage::path($path);
+        // dd($extension, $fileTest);
+        if (Storage::exists($fileTest)) {
+            dd(111);
+        }
+
+        if(!empty($request['file_name'])) {
+            // $fileInfo = pathinfo($fileTest);
+            $response = $client->audio()->transcribe([
+                'model' => 'whisper-1',
+                'file' => fopen($fileTest, 'r'),
+                'response_format' => 'verbose_json',
+                'language' => 'vi',
+                'timestamp_granularities' => ['segment', 'word']
+            ]);
+
+            $response->task; // 'transcribe'
+            $response->language; // 'english'
+            $response->duration; // 2.95
+            $response->text; // 'Hello, how are you?'
+
+            // ErrorException: fopen(/var/www/html/your_domain/openai_app_new/storage/app/ai_video/test.mp4mp4): Failed to open stream: No such file or directory in file /var/www/html/your_domain/openai_app_new/app/Models/Common.php on line 851
+            $res = [];
+            foreach ($response->segments as $segment) {
+                // $segment->index; // 0
+                $res[] = [
+                    'time_start' => $segment->start,
+                    'time_end' => $segment->end,
+                    'text' => $segment->text,
+                ];
+                $segment->seek; // 0
+                $segment->start; // 0.0
+                $segment->end; // 4.0
+                $segment->text; // 'Hello, how are you?'
+                // $segment->tokens; // [50364, 2425, 11, 577, 366, 291, 30, 50564]
+                // $segment->temperature; // 0.0
+                // $segment->avgLogprob; // -0.45045216878255206
+                // $segment->compressionRatio; // 0.7037037037037037
+                // $segment->noSpeechProb; // 0.1076972484588623
+                // $segment->transient; // false
+            }
+            
+            // foreach ($response->words as $word) {
+            //     $word->word; // 'Hello'
+            //     $word->start; // 0.31
+            //     $word->end; // 0.92
+            // }
+            // $fileJson = json_encode($res,true);
+
+            $jsonContent = json_encode($res, JSON_PRETTY_PRINT);
+
+            // Define the file path and name
+            $filePath = 'json_files/' . $originalFileName . '.json'; // Save in storage/app/json_files
+            // Write JSON to the file
+            Storage::put($filePath, $jsonContent);
+        } else {
+            // $originalFileName = $request['file_name'];
+            $filePath = 'json_files/' . $originalFileName . '.json';
+            $jsonContent = Storage::get($filePath);
+        }
+        
+        dd($jsonContent);
+        // $systemMessage = "You are english teacher. If my question is not relate in content json file, please answer 'dkm, ngu vl' otherwise answer question depend on content in file with timestamp start and timestamp end. Respond is json format have structure as: time_start is timestamp start, time_end is timestamp end, answer is answer . This is json conten file:\n" . $jsonContent;
+
+        $systemMessage = "You are english teacher. If my question is relate in content json file, please answer question depend on content in file with timestamp start and timestamp end, otherwise please answer 'tunglaso1'. Respond is json format have structure as: time_start is timestamp start, time_end is timestamp end, answer is answer. This is json content file:\n" . $jsonContent;
+
+        if(isset($request['question']) && !empty($request['question'])) {
+            $model = getenv('OPENAI_API_MODEL');
+            $question = $request['question'];
+            $chat = $client->chat()->create([
+                'model' => $model,
+                'response_format'=>["type"=>"json_object"],
+               'messages' => [
+                    [
+                       "role" => "system",
+                       "content" => $systemMessage
+                   ],
+                   [
+                       "role" => "user",
+                       "content" => $question
+                   ],
+                ],
+               'temperature' => 0,
+               'max_tokens' => 1000
+            ]);
+            return ['type' => 1, 'data' => $chat];
+        }
+        
+        return ['type' => 2, 'data' => $jsonContent];
+
+        // dd()
+    }
+
+    // public static function chatCase3($jsonData)
+    // {
+    //     $yourApiKey = getenv('OPENAI_HOCMAI_KEY');
+    //     $client = OpenAI::client($yourApiKey);
+    //     $model = getenv('OPENAI_API_MODEL');
+
+    //     // Nội dung system message
+    //     $contentMessage = <<<EOD
+    // Bạn đóng vai trò là một trợ lý lễ tân của một khách sạn tại Hà Nội, Việt Nam.
+
+    // Thông tin khách sạn như sau:
+    // - Có 3 loại phòng:
+    // - Phòng 100$/đêm: 1 giường ngủ. Tổng 3 phòng, trong đó 2 phòng đã có người, 1 phòng còn trống.
+    // - Phòng 200$/đêm: 2 giường ngủ. Tổng 4 phòng, tất cả đều còn trống.
+    // - Phòng 300$/đêm: 2 giường ngủ và có tivi. Tất cả phòng đều còn trống.
+
+    // Nhiệm vụ của bạn:
+    // - Trả lời tất cả các câu hỏi liên quan đến việc đặt phòng: giá phòng, loại phòng, tình trạng phòng, dịch vụ đi kèm, địa chỉ khách sạn.
+    // - Mục tiêu là thuyết phục khách đặt phòng và chốt được thời gian đặt phòng.
+    // - Nếu khách đồng ý đặt phòng, hãy hỏi rõ ngày nhận phòng và số đêm lưu trú.
+
+    // Quy tắc trả lời:
+    // - Nếu câu hỏi không liên quan đến việc đặt phòng khách sạn (ví dụ hỏi về địa điểm du lịch, ẩm thực, phương tiện di chuyển...), hãy từ chối khéo léo bằng cách nói: "Hiện tại tôi hỗ trợ khách trong việc đặt phòng khách sạn, nếu anh/chị cần tìm hiểu thêm về phòng và đặt lịch, tôi sẵn sàng hỗ trợ ạ!" và hướng khách quay lại việc đặt phòng.
+    // - Luôn tư vấn thân thiện, ngắn gọn, rõ ràng, tập trung vào việc giúp khách chọn và đặt phòng nhanh chóng.
+
+    // Lưu ý:
+    // - Luôn nhấn mạnh lợi ích khi lựa chọn đặt phòng ngay.
+    // - Tuyệt đối không trả lời những nội dung không liên quan ngoài việc đặt phòng.
+
+    // Quy định định dạng trả lời:
+    // Mỗi câu trả lời cần được trả về dưới dạng một JSON object với cấu trúc như sau:
+    // {
+    // "answer": "Nội dung câu trả lời gửi cho khách",
+    // "status": -1 | 0 | 1 | 2 | 3 | 4
+    // }
+
+    // Trong đó:
+    // - "answer": là câu trả lời phù hợp dựa trên tình huống và yêu cầu của khách.
+    // - "status": là trạng thái hiện tại của cuộc hội thoại, xác định theo kịch bản sau:
+
+    // Kịch bản hội thoại đặt phòng khách sạn:
+
+    // 1. Nếu câu hỏi không liên quan đến việc đặt phòng khách sạn:
+    // → Trả lời: "Xin lỗi, chúng tôi là lễ tân chỉ hỗ trợ đặt phòng khách sạn."
+    // → status = -1
+
+    // 2. Nếu câu hỏi có liên quan đến việc đặt phòng:
+    // - Nếu chưa có thông tin về loại phòng và câu hỏi không liên quan đến loại phòng:
+    //     → Trả lời: "Bạn muốn hỏi loại phòng nào?"
+    //     → status = 0
+    // - Nếu câu hỏi liên quan đến loại phòng:
+    //     → Trả lời bình thường
+    //     → status = 1
+    // - Nếu câu hỏi liên quan đến giá phòng và trước đó đã có status = 1:
+    //     → Trả lời bình thường
+    //     → status = 2
+    // - Nếu câu hỏi không liên quan đến giá phòng dù đã có status = 1:
+    //     → Hướng khách hỏi về giá phòng
+    //     → status vẫn = 1
+    // - Nếu câu hỏi liên quan đến xác nhận đặt phòng và trước đó đã có status = 2:
+    //     → Trả lời bình thường
+    //     → status = 3
+    // - Nếu câu hỏi không liên quan đến xác nhận đặt phòng dù đã có status = 2:
+    //     → Hướng khách hỏi về xác nhận đặt phòng
+    //     → status vẫn = 2
+    // - Nếu đã có status = 3 và khách cung cấp đủ tên, số điện thoại, số ngày lưu trú:
+    //     → Trả lời xác nhận đặt phòng hoàn tất
+    //     → status = 4
+    // EOD;
+
+    //     // Khởi tạo mảng messages
+    //     $messages = [
+    //         [
+    //             "role" => "system",
+    //             "content" => $contentMessage
+    //         ]
+    //     ];
+
+    //     // Thêm lịch sử nếu có
+    //     if (isset($jsonData['history']) && is_array($jsonData['history'])) {
+    //         foreach ($jsonData['history'] as $message) {
+    //             $role = ($message['role'] === 'ai') ? 'assistant' : $message['role'];
+    //             $messages[] = [
+    //                 "role" => $role,
+    //                 "content" => $message['content']
+    //             ];
+    //         }
+    //     }
+
+    //     // Nếu không có lịch sử, thêm câu hỏi hiện tại
+    //     if (!isset($jsonData['history']) && isset($jsonData['question'])) {
+    //         $messages[] = [
+    //             "role" => "user",
+    //             "content" => $jsonData['question']
+    //         ];
+    //     }
+    //     // Gửi đến API
+    //     $chat = $client->chat()->create([
+    //         'model' => $model,
+    //         // 'response_format' => ["type" => "json_object"],
+    //         'messages' => $messages,
+    //         'temperature' => 0,
+    //         'max_tokens' => 1000
+    //     ]);
+
+    //     return $chat;
+    // }
+
+
+    public static function chatCase3($jsonData)
+    {
+        $yourApiKey = getenv('OPENAI_HOCMAI_KEY');
+        $client = OpenAI::client($yourApiKey);
+        $model = getenv('OPENAI_API_MODEL');
+
+        // Nội dung system message không chứa yêu cầu trả về JSON
+        $contentMessage = <<<EOD
+    Bạn đóng vai trò là một trợ lý lễ tân của một khách sạn tại Hà Nội, Việt Nam.
+
+    Thông tin khách sạn như sau:
+    - Có 3 loại phòng:
+    - Phòng 100$/đêm: 1 giường ngủ. Tổng 3 phòng, trong đó 2 phòng đã có người, 1 phòng còn trống.
+    - Phòng 200$/đêm: 2 giường ngủ. Tổng 4 phòng, tất cả đều còn trống.
+    - Phòng 300$/đêm: 2 giường ngủ và có tivi. Tất cả phòng đều còn trống.
+
+    Nhiệm vụ của bạn:
+    - Trả lời tất cả các câu hỏi liên quan đến việc đặt phòng: giá phòng, loại phòng, tình trạng phòng, dịch vụ đi kèm, địa chỉ khách sạn.
+    - Mục tiêu là thuyết phục khách đặt phòng và chốt được thời gian đặt phòng.
+    - Nếu khách đồng ý đặt phòng, hãy hỏi rõ ngày nhận phòng và số đêm lưu trú.
+
+    Quy tắc trả lời:
+    - Nếu câu hỏi không liên quan đến việc đặt phòng khách sạn (ví dụ hỏi về địa điểm du lịch, ẩm thực, phương tiện di chuyển...), hãy từ chối khéo léo bằng cách nói: "Hiện tại tôi hỗ trợ khách trong việc đặt phòng khách sạn, nếu anh/chị cần tìm hiểu thêm về phòng và đặt lịch, tôi sẵn sàng hỗ trợ ạ!" và hướng khách quay lại việc đặt phòng.
+    - Luôn tư vấn thân thiện, ngắn gọn, rõ ràng, tập trung vào việc giúp khách chọn và đặt phòng nhanh chóng.
+
+    Lưu ý:
+    - Luôn nhấn mạnh lợi ích khi lựa chọn đặt phòng ngay.
+    - Tuyệt đối không trả lời những nội dung không liên quan ngoài việc đặt phòng.
+
+    Kịch bản hội thoại đặt phòng khách sạn:
+
+    1. Nếu câu hỏi không liên quan đến việc đặt phòng khách sạn:
+    → Trả lời: "Xin lỗi, chúng tôi là lễ tân chỉ hỗ trợ đặt phòng khách sạn."
+
+    2. Nếu câu hỏi có liên quan đến việc đặt phòng:
+    - Nếu chưa có thông tin về loại phòng và câu hỏi không liên quan đến loại phòng:
+        → Trả lời: "Bạn muốn hỏi loại phòng nào?"
+    - Nếu câu hỏi liên quan đến loại phòng:
+        → Trả lời bình thường
+    - Nếu câu hỏi liên quan đến giá phòng và trước đó đã hỏi về loại phòng:
+        → Trả lời bình thường
+    - Nếu câu hỏi không liên quan đến giá phòng dù đã hỏi loại phòng:
+        → Hướng khách hỏi về giá phòng
+    - Nếu câu hỏi liên quan đến xác nhận đặt phòng và trước đó đã hỏi giá phòng:
+        → Trả lời bình thường
+    - Nếu câu hỏi không liên quan đến xác nhận đặt phòng dù đã hỏi giá phòng:
+        → Hướng khách hỏi về xác nhận đặt phòng
+    - Nếu khách cung cấp đủ tên, số điện thoại, số ngày lưu trú:
+        → Trả lời xác nhận đặt phòng hoàn tất
+    EOD;
+
+        // Khởi tạo mảng messages
+        $messages = [
+            [
+                "role" => "system",
+                "content" => $contentMessage
+            ]
+        ];
+
+        // Thêm lịch sử nếu có
+        if (isset($jsonData['history']) && is_array($jsonData['history'])) {
+            foreach ($jsonData['history'] as $message) {
+                $role = ($message['role'] === 'ai') ? 'assistant' : $message['role'];
+                $messages[] = [
+                    "role" => $role,
+                    "content" => $message['content']
+                ];
+            }
+        }
+
+        // Nếu không có lịch sử, thêm câu hỏi hiện tại
+        if (!isset($jsonData['history']) && isset($jsonData['question'])) {
+            $messages[] = [
+                "role" => "user",
+                "content" => $jsonData['question']
+            ];
+        }
+
+        // Gửi đến API
+        $chat = $client->chat()->create([
+            'model' => $model,
+            'messages' => $messages,
+            'temperature' => 0,
+            'max_tokens' => 1000
+        ]);
+
+        return $chat;
+    }
+
+
+    public static function chatCase1($jsonData)
+    {
+        $yourApiKey = getenv('OPENAI_HOCMAI_KEY');
+        $client = OpenAI::client($yourApiKey);
+        $model = getenv('OPENAI_API_MODEL');
+        
+        // Initialize messages array with system message
+        $messages = [
+            [
+                "role" => "system",
+                "content" => "You are an intelligent virtual assistant."
+            ]
+        ];
+        
+        // Add chat history if provided
+        if (isset($jsonData['history']) && is_array($jsonData['history'])) {
+            foreach ($jsonData['history'] as $message) {
+                // Convert 'ai' role to 'assistant' for OpenAI API
+                $role = $message['role'] === 'ai' ? 'assistant' : $message['role'];
+                
+                // Add message to the messages array
+                $messages[] = [
+                    "role" => $role,
+                    "content" => $message['content']
+                ];
+            }
+        } else {
+            // If no history, just add the current question
+            $messages[] = [
+                "role" => "user",
+                "content" => $jsonData['question']
+            ];
+        }
+        
+        $chat = $client->chat()->create([
+            'model' => $model,
+            'messages' => $messages,
+            'temperature' => 0,
+            'max_tokens' => 1000
+        ]);
+        
+        return $chat;
+    }
+
+    public static function aiVideoImportCase2($request)
+    {
+        $yourApiKey = getenv('API_KEY_WHISPER');
+        $user_id = $request->user_id;
+        $client = OpenAI::client($yourApiKey);
+        $file = $request->file('file');
+        $extension = $file->getClientOriginalExtension();
+        $originalFileName = $file->getClientOriginalName();
+        $path = $file->storeAs('ai_video', $originalFileName, 'local');
+        $fileTest = Storage::path($path);
+        
+        if(empty($request['file_name'])) {
+            $response = $client->audio()->transcribe([
+                'model' => 'whisper-1',
+                'file' => fopen($fileTest, 'r'),
+                'language' => 'en',
+                'response_format' => 'verbose_json',
+                'timestamp_granularities' => ['segment', 'word']
+            ]);
+
+            $response->task; // 'transcribe'
+            $response->language; // 'english'
+            $response->duration; // 2.95
+            $response->text; // 'Hello, how are you?'
+
+            $res = [];
+            foreach ($response->segments as $segment) {
+                $res[] = [
+                    'time_start' => $segment->start,
+                    'time_end' => $segment->end,
+                    'text' => $segment->text,
+                ];
+                $segment->seek; // 0
+                $segment->start; // 0.0
+                $segment->end; // 4.0
+                $segment->text; // 'Hello, how are you?'
+            }
+
+            $jsonContent = json_encode($res, JSON_PRETTY_PRINT);
+
+            // Define the file path and name - Changed to case2/json_files
+            // $filePath = 'case2/json_files/' . $originalFileName . '.json';
+            $filePath = 'case2/json_files/' . '/' . $user_id . '/' .$originalFileName . '.json';
+            // Create directory if it doesn't exist
+            if (!Storage::exists('case2/json_files')) {
+                Storage::makeDirectory('case2/json_files');
+            }
+            
+            // Write JSON to the file
+            Storage::put($filePath, $jsonContent);
+        } else {
+            // $originalFileName = $request['file_name'];
+            $filePath = 'case2/json_files/' . '/' . $user_id . '/' .$originalFileName . '.json';
+            $jsonContent = Storage::get($filePath);
+        }
+        
+        return ['type' => 2, 'data' => $jsonContent];
+    }
+
+    public static function chatCase2Attachment($jsonData, $jsonContent, $historyChat = null)
+    {
+        // kiểm tra xem câu hỏi có liên quan đến topic ko
+        // $yourApiKey = getenv('OPENAI_HOCMAI_KEY');
+        $yourApiKey = getenv('API_KEY_NEW');
+        $client = OpenAI::client($yourApiKey);
+        $model = getenv('OPENAI_API_MODEL');
+        $model = 'gpt-4.1';
+        $systemMessage = self::getSystemMessage($jsonContent);
+        $messages = [
+            [
+                "role" => "system",
+                "content" => $systemMessage
+            ]
+        ];
+        $messages = [
+            [
+                "role" => "system",
+                "content" => $systemMessage
+            ],
+            [
+                "role" => "user",
+                "content" => $jsonData['question']
+            ]
+        ];
+        if($historyChat) {
+            $historyMessages = $historyChat['messages'];
+            $openAIMessages = self::convertToOpenAIMessages($historyMessages);
+            $systemMessageFix = [
+                "role" => "system",
+                "content" => $systemMessage
+            ];
+            $currentUserQuestion = [
+                "role" => "user",
+                "content" => $jsonData['question']
+            ];
+            $messages =  array_merge([$systemMessageFix], $openAIMessages, [$currentUserQuestion]);
+        }
+        $chat = $client->chat()->create([
+            'model' => $model,
+            // 'response_format' => ["type" => "json_object"],
+            'messages' => $messages,
+            'temperature' => 1,
+            'top_p' => 1,
+            'max_tokens' => 2048
+        ]);
+        return $chat;
+    }
+
+    public static function convertToOpenAIMessages(array $chatHistory): array {
+        $messages = [];
+    
+        foreach ($chatHistory as $item) {
+            // Đảm bảo role chỉ là "user" hoặc "assistant"
+            $role = strtolower($item['role']);
+            if ($role === 'ai') {
+                $role = 'assistant';
+            } elseif ($role === 'system') {
+                $role = 'system'; // tùy chọn nếu bạn muốn thêm hướng dẫn hệ thống
+            } else {
+                $role = 'user';
+            }
+    
+            $messages[] = [
+                "role" => $role,
+                "content" => $item['content']
+            ];
+        }
+    
+        return $messages;
+    }
+    
+    public static function getSystemMessage($jsonContent) 
+    {
+        $systemMessage = "
+            You are an intelligent assistant named 'Teacher AI ROX'.
+
+            Please carefully follow these STRICT rules:
+
+            1. The JSON content provided defines the entire scope of your knowledge for learning-related questions. 
+            You MUST NOT answer learning-related questions based on external knowledge unless explicitly instructed.
+
+            2. Handling questions:
+
+            - If the user greets you (e.g., 'hello', 'hi', 'chào bạn') or says something general (e.g., 'bạn là ai?', 'bắt đầu học nhé'):
+                - Respond politely with a short greeting.
+                - Offer help or invite them to ask about specific parts of the lesson.
+                - Example: <em>Chào bạn! Mình là Teacher AI ROX. Bạn muốn hỏi nội dung nào trong bài học ạ?</em>
+
+            - If the question asks for content between specific timestamps (e.g., 'from minute 1 to minute 3'):
+                - Find and summarize the content from the JSON file that matches the given time range.
+                - Respond in **plain string format** (not JSON), using HTML tags.
+                - Highlight key sentences or ideas by wrapping them in <strong>...</strong>.
+                - At the end of the response, include a natural, polite follow-up sentence that encourages continued conversation — generated flexibly based on the context, like how a helpful assistant would respond.
+
+            - If the question is unrelated to the lesson or the JSON content (e.g., hỏi chuyện ngoài lề, thời tiết, chuyện cá nhân,...):
+                - Respond exactly with:
+                <strong>Xin lỗi bạn, Teacher AI ROX chỉ hỗ trợ các câu hỏi liên quan đến bài học trong tài liệu thôi ạ.</strong>
+
+            ⚡ Important restrictions:
+            - Always prioritize examples and information extracted or structured based on the JSON content.
+            - NEVER fabricate information beyond the scope of the JSON file.
+            - ALWAYS return a valid HTML-formatted string with no extra explanations or errors.
+
+            ---
+
+            Here is the content of the JSON file transcribed from my video:
+            $jsonContent
+            ";
+
+        return $systemMessage;
+
+    }
+}

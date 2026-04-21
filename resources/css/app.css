@@ -1,0 +1,18 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Force light mode styles */
+html {
+    color-scheme: light !important;
+}
+
+body {
+    background-color: white !important;
+    color: black !important;
+}
+
+/* Ensure all elements use light mode */
+* {
+    color-scheme: light !important;
+}
